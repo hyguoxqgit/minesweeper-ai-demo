@@ -1,4 +1,4 @@
-# 扫雷（Minesweeper）— Python 课程作业
+# 扫雷（Minesweeper）— 课程作业
 
 ### 作者：郭益恺 学号：202511169
 
