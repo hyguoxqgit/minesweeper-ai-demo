@@ -4,7 +4,6 @@ __pycache__/
 
 # PyInstaller 打包产物
 build/
-dist/
 *.spec
 
 # 运行时存档与日志
