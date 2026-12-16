@@ -68,3 +68,32 @@ class ScoreStore:
         self._data[str(level)] = times
         self.save()
         return rank
+
+    # ---------------- PvP 战绩 ----------------
+
+    def pvp_record(self, level: int) -> tuple[int, int]:
+        """返回 (胜场, 负场)；没有记录时返回 (0, 0)。"""
+        record = self._data.get(f"pvp_{level}", {})
+        if not isinstance(record, dict):
+            return 0, 0
+        wins = record.get("wins", 0)
+        losses = record.get("losses", 0)
+        return (
+            wins if isinstance(wins, int) and wins >= 0 else 0,
+            losses if isinstance(losses, int) and losses >= 0 else 0,
+        )
+
+    def add_pvp(self, level: int, winner: int) -> None:
+        """记录一场 PvP 结果：winner 为 1 或 2；以玩家 1 视角累计胜/负。"""
+        key = f"pvp_{level}"
+        record = self._data.get(key, {"wins": 0, "losses": 0})
+        if not isinstance(record, dict):
+            record = {"wins": 0, "losses": 0}
+
+        if winner == 1:
+            record["wins"] = record.get("wins", 0) + 1
+        else:
+            record["losses"] = record.get("losses", 0) + 1
+
+        self._data[key] = record
+        self.save()

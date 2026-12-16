@@ -197,12 +197,89 @@
 
 ---
 
+## 8. 多人竞速（PvP）功能
+
+**用户请求（原文）**
+
+> 对该项目进行修改，要求支持多用户pk，请给出你的修改方案，先不修改代码
+> 按方案开始 Phase 1，开放初级、中级、高级
+
+**助手处理**
+
+- 新增 `src/game/pvp.py`：`PvpMatch` 持有两个独立的 `Game` 实例，用同一个 seed 保证雷图一致；开局时自动在棋盘中心为双方各执行一次首击，先把雷布好；`evaluate()` 监控双方状态：
+  - 一方踩雷（LOST）→ 对方直接获胜（reason=`pX_busted`）
+  - 一方先清完（WON）→ 直接获胜（reason=`pX_won`）
+  - 结果缓存，避免重复判定
+- 界面层 `ui.py` 重构：
+  - 新增 `App` 顶层状态机：`STATE_MENU` / `STATE_SINGLE` / `STATE_PVP`，主菜单两个按钮切换模式
+  - 新增 `PvpUI`：左右分屏，玩家 1 蓝色边框、玩家 2 红色边框；输入按 x 坐标路由到对应侧；每侧独立 Timer、独立双击追踪
+  - 棋盘绘制不依赖 `MinesweeperUI` 实例，而是 PvpUI 自己实现 `_draw_pvp_cell / _draw_pvp_mine / _draw_pvp_flag`，完全解耦
+  - 底部横幅：结束时显示"玩家 X 获胜！(reason) 按 R 再来一局"
+  - 难度保持现有三档（初级 / 中级 / 高级），PvP 单格自动缩小以适配双屏
+- `main.py` 改为启动 `App` 而非直接进单人模式
+- 测试：
+  - 新增 `tests/test_pvp.py`（6 项）：同 seed 雷图一致、不同 seed 雷图不同、p1 踩雷 p2 胜、p1 先清完直接胜、双方未结束时 evaluate 返回 None、结果缓存
+  - `tests/test_ui.py` 新增 5 项 PvP 路由测试：同 seed 雷图一致、左击只影响左、右击只影响右、p2 踩雷后有结果、Esc 返回菜单
+- 结果：`python -m pytest tests -q` → **52 passed**；dummy 驱动截图验证 PvP 双屏布局、雷图一致、踩雷后横幅正确显示。
+
+**设计取舍**
+
+- 双方雷图一致通过"同 seed + 中心自动首击"实现：避免了"双方首击位置不同导致雷图漂移"的问题。
+- 双屏窗口尺寸：初级 712×456、中级 1096×648、高级 1512×520；高级双屏下格子会非常窄，实际体验受限，建议 PvP 主要用初级或中级。
+
+---
+
+## 9. PvP Phase 2：难度切换、比分板、胜利动画
+
+**用户请求（原文）**
+
+> 按方案开始 Phase 2，开放初级、中级、高级
+
+**助手处理**
+
+- 难度切换：PvP 模式按 `1/2/3` 快捷键立即切换难度（初级 / 中级 / 高级），重算布局、创建新对局、同步比分板；窗口尺寸自动适配（App.on_pvp_resized）。
+- 比分板：`ScoreStore` 扩展 `pvp_record(level)` 和 `add_pvp(level, winner)`，按难度累计胜场；顶栏实时显示"战绩 X:Y"。App 与单人模式共享同一个 ScoreStore 实例。
+- 胜利横幅动画：每 400ms 切换颜色（玩家色 ↔ 白色），模拟闪烁效果。
+- 测试：`test_ui.py` 新增 3 项（难度键盘切换、比分板持久化、战绩顶栏绘制）；结果 `python -m pytest tests -q` → **55 passed**。
+- dummy 驱动截图验证三档布局与结果横幅：初级 712×456、中级 1096×648、高级 1512×520；结果横幅"玩家 1 获胜！(p2_busted)"正确显示。
+
+---
+
+## 10. Phase 3：轮流对战、合作解谜、联机占位
+
+**用户请求（原文）**
+
+> 按方案开始 Phase 3（轮流模式 + 合作模式 + 联机 PK）
+
+**助手处理**
+
+- 新增 `src/game/shared.py`：`SharedBoard` 支持两种模式：
+  - 轮流模式（TURN_BASED）：共用同一张棋盘，按回合交替操作；最后一次有效揭开的玩家获胜，踩雷者所在方输。
+  - 合作模式（COOP）：任意玩家可操作；共同清完即胜利（SharedWinner.COOP），踩雷共同失败（平局）。
+- 新增 `src/game/netplay.py`：最小 TCP 同步框架（NetplayHost/NetplayGuest），收发 seed 与结果；未实现完整联机 UI，菜单仅占位入口。
+- 菜单扩展为 5 个按钮：单人模式 / 双人竞速 (PvP) / 轮流对战 / 合作解谜 / 联机 PK (占位)。
+- 轮流/合作模式复用单人布局，棋盘下方显示模式提示（"当前轮到玩家 X"或"合作模式"）。
+- 测试：新增 `tests/test_shared.py`（7 项：回合切换、非当前玩家操作被忽略、最后操作者判胜、踩雷惩罚、合作任意玩家可操作、合作共同胜利、合作踩雷平局）；结果 `python -m pytest tests -q` → **62 passed**。
+
+**Bug 修复（本轮）**
+
+- 问题：`switch_to_shared` 先设置 `self.state = mode_state`，随后调用 `switch_to_single()` 又把 state 覆盖回 `STATE_SINGLE`，导致点击"轮流对战"按钮实际进入单人模式。
+- 修复：调整为最后再设置 `self.state = mode_state`，确保状态不被覆盖。
+- 验证：dummy 驱动模拟点击 → state 正确为 `turn`；玩家 1 点击后回合切换为 2，玩家 2 点击后切回 1。
+
+**设计取舍**
+
+- 轮流/合作模式复用单人 UI 布局，避免新建一套棋盘绘制代码；只在事件路由层把点击转发给 `SharedBoard`。
+- 联机 PK 只提供 socket 框架（host/guest），不做完整 IP 输入与联机同步 UI，避免超出课程作业范围。
+
+---
+
 ## 当前文件结构
 
 ```
 minesweeper-ai-demo/
-├── main.py                  # 入口
-├── ui.py                    # pygame 界面与交互（难度栏 / 音效 / chord / DPI / 排行榜）
+├── main.py                  # 入口：启动 App 主菜单
+├── ui.py                    # pygame 界面层：App 状态机（菜单/单人/PvP/轮流/合作/联机占位）
 ├── requirements.txt         # pygame>=2.6
 ├── best_times.json          # 成绩存档（首次胜利后生成）
 ├── README.md                # 使用说明与截图
@@ -215,12 +292,17 @@ minesweeper-ai-demo/
 │       ├── __init__.py
 │       ├── board.py         # Cell / Board / 布雷与邻雷计算
 │       ├── game.py          # Game 状态机 / 揭开 / BFS / 插旗 / chord / 胜负
+│       ├── pvp.py           # PvpMatch：同 seed 双 Game / 竞速胜负
+│       ├── shared.py        # SharedBoard：轮流 / 合作模式逻辑
+│       ├── netplay.py       # NetplayHost/Guest：最小 TCP 同步框架
 │       └── scores.py        # ScoreStore：前 5 名成绩读写
 └── tests/
     ├── test_board.py        # 11 项
     ├── test_game.py         # 12 项
+    ├── test_pvp.py          # 6 项（同 seed 一致性 / 竞速胜负）
+    ├── test_shared.py       # 7 项（轮流 / 合作模式）
     ├── test_scores.py       # 5 项
-    └── test_ui.py           # 13 项（dummy 驱动）
+    └── test_ui.py           # 21 项（含 PvP 路由、比分板、难度切换）
 ```
 
 ## 验收状态（对照 DESIGN.md）
@@ -243,6 +325,10 @@ minesweeper-ai-demo/
 | 加分项（音效、chord） | 已通过 | 内存合成音效（无设备自动静音）；双击数字格 chord，含单测 |
 | DPI 清晰度 | 已通过 | 启动时启用 Windows DPI 感知，高缩放不再由系统拉伸画面 |
 | 成绩存档与排行榜 | 已通过 | 各难度前 5 名写入 `best_times.json`，`L` 键浮层查看 |
+| 双人竞速（PvP） | 已通过 | 同 seed 双 Game、左右分屏、踩雷 / 先清完立即判胜负；支持三档难度切换；比分板持久化到 `best_times.json`；胜利横幅闪烁动画；含 6 项逻辑测试与 8 项界面测试 |
+| 轮流对战 | 已通过 | 共用棋盘、回合制交替操作；最后操作者判胜；踩雷者所在方输；含 4 项逻辑测试 |
+| 合作解谜 | 已通过 | 共用棋盘、任意玩家可操作；共同清完即胜；踩雷共同失败（平局）；含 3 项逻辑测试 |
+| 联机 PK | 占位 | 提供 `netplay.py` 最小 TCP 框架（host/guest 收发 seed 与结果）；菜单入口提示需两台电脑，未实现完整联机 UI |
 
 ## 关键决策记录
 
@@ -256,6 +342,17 @@ minesweeper-ai-demo/
 8. 成绩持久化放在 `src/game/scores.py`（纯 Python），界面只负责触发写入与展示；JSON 损坏或只读时静默降级。
 9. 排行榜以浮层形式实现，打开时拦截棋盘点击，避免误操作；`Esc` 优先关闭浮层再退出。
 10. DPI 感知在 pygame 初始化前设置，保证窗口按物理像素创建。
+11. PvP 用"同 seed + 中心自动首击"保证双方雷图一致；不再依赖双方点击位置相同。
+12. App 顶层状态机统一管理菜单 / 单人 / PvP 三种模式，避免 MinesweeperUI 直接接管主循环。
+13. PvpUI 自带单元格绘制方法，不依赖 MinesweeperUI 实例，避免 host 耦合。
+14. App 与单人模式共享同一个 ScoreStore，避免 PvP 与单人成绩分裂。
+15. PvP 难度切换通过 `set_difficulty()` 一键完成：重算布局 → 重开对局 → 同步比分板 → 调整窗口。
+16. 胜利横幅用 `now_ms // 400` 实现 400ms 闪烁，不依赖定时器回调。
+17. 轮流/合作模式复用单人 UI 布局，事件路由层把点击转发给 SharedBoard，避免重复绘制代码。
+18. `switch_to_shared` 最后再设置 state，避免被 `switch_to_single()` 覆盖。
+19. 联机 PK 只提供 netplay.py socket 框架，菜单占位，不做完整 IP 输入与同步 UI。
+20. 菜单窗口固定 480×460，按钮起始 y=110、间距 56、提示 y=430；曾因窗口高度 360 导致底部按钮截断，已修复为 460。
+21. `switch_to_menu()` 必须使用 `self.width/self.height`（480×460），不能写死 360；曾因写死 (480,360) 导致 Esc 返回后底部按钮被截断。
 
 ## 待办
 

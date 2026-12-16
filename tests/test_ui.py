@@ -204,3 +204,139 @@ def test_timer_start_stop_and_cap():
 
     timer.reset()
     assert timer.seconds(999999) == 0
+
+
+# ---------------- PvP 界面测试 ----------------
+
+
+@pytest.fixture
+def pvp_app():
+    """创建一个顶层 App 并切换到 PvP 模式。"""
+    application = ui.App()
+    application.switch_to_pvp()
+    yield application
+    pygame.quit()
+
+
+def _pvp_click(application, player, cell, button=1):
+    """在 PvP 某一侧的棋盘上点击某格。"""
+    left, right = application.pvp._side_rects()
+    side = left if player == 1 else right
+    x = side.x + cell[1] * application.pvp.cell_size + application.pvp.cell_size // 2
+    y = side.y + cell[0] * application.pvp.cell_size + application.pvp.cell_size // 2
+    application.handle_event(
+        pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": (x, y), "button": button})
+    )
+
+
+def test_pvp_same_mine_layout(pvp_app):
+    """PvP 两侧棋盘的雷图必须一致（由 PvpMatch 保证）。"""
+    match = pvp_app.pvp.match
+    p1_mines = {
+        (r, c)
+        for r in range(match.rows)
+        for c in range(match.cols)
+        if match.p1.board.cell(r, c).is_mine
+    }
+    p2_mines = {
+        (r, c)
+        for r in range(match.rows)
+        for c in range(match.cols)
+        if match.p2.board.cell(r, c).is_mine
+    }
+    assert p1_mines == p2_mines
+
+
+def test_pvp_left_click_reveals_only_left(pvp_app):
+    """点击左侧只揭开玩家 1 的格子，玩家 2 不受影响。"""
+    _pvp_click(pvp_app, 1, (0, 0))
+
+    match = pvp_app.pvp.match
+    # 玩家 1 该格可能被揭开，也可能因为是中心自动首击之外未触发 BFS
+    # 重点是：玩家 2 的 (0, 0) 一定还是 COVERED
+    assert match.p2.board.cell(0, 0).state is CellState.COVERED
+
+
+def test_pvp_right_click_flags_only_right(pvp_app):
+    """右键右侧只影响玩家 2。"""
+    _pvp_click(pvp_app, 2, (0, 0), button=3)
+
+    match = pvp_app.pvp.match
+    assert match.p2.board.cell(0, 0).state is CellState.FLAGGED
+    assert match.p1.board.cell(0, 0).state is CellState.COVERED
+
+
+def test_pvp_bust_p2_creates_result(pvp_app):
+    """玩家 2 踩雷后立即有胜负结果。"""
+    match = pvp_app.pvp.match
+    mine = next(
+        (r, c)
+        for r in range(match.rows)
+        for c in range(match.cols)
+        if match.p2.board.cell(r, c).is_mine
+    )
+    _pvp_click(pvp_app, 2, mine)
+
+    assert match.result is not None
+    assert match.result.reason == "p2_busted"
+    assert match.p1.state is not GameState.LOST
+
+
+def test_pvp_esc_returns_to_menu(pvp_app):
+    """PvP 模式按 Esc 应返回主菜单。"""
+    pvp_app.handle_event(
+        pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_ESCAPE, "mod": 0, "unicode": ""})
+    )
+    assert pvp_app.state == ui.App.STATE_MENU
+
+
+def test_pvp_difficulty_switch_keyboard(pvp_app):
+    """按 1/2/3 应切换 PvP 难度并重开对局。"""
+    initial_level = pvp_app.pvp.level
+    # 按 2（中级）
+    pvp_app.handle_event(
+        pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_2, "mod": 0, "unicode": ""})
+    )
+    assert pvp_app.pvp.level == 1  # 中级索引
+    assert pvp_app.pvp.rows == 16
+    # 再按回 1（初级）
+    pvp_app.handle_event(
+        pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_1, "mod": 0, "unicode": ""})
+    )
+    assert pvp_app.pvp.level == 0
+    assert pvp_app.pvp.rows == 10
+
+
+def test_pvp_record_persisted_after_bust(pvp_app):
+    """玩家 2 踩雷后，PvP 战绩应写入 ScoreStore。"""
+    match = pvp_app.pvp.match
+    mine = next(
+        (r, c)
+        for r in range(match.rows)
+        for c in range(match.cols)
+        if match.p2.board.cell(r, c).is_mine
+    )
+    _pvp_click(pvp_app, 2, mine)
+
+    # 玩家 1 视角：胜场 +1
+    wins, losses = pvp_app.scores.pvp_record(pvp_app.pvp.level)
+    assert wins == 1
+    assert losses == 0
+
+
+def test_pvp_wins_displayed_in_header(pvp_app):
+    """PvP 顶栏应显示战绩（绘制不报错）。"""
+    # 先制造一场胜负
+    match = pvp_app.pvp.match
+    mine = next(
+        (r, c)
+        for r in range(match.rows)
+        for c in range(match.cols)
+        if match.p1.board.cell(r, c).is_mine
+    )
+    _pvp_click(pvp_app, 1, mine)
+
+    # 绘制两帧（闪烁动画两态）
+    pvp_app.pvp.draw(0)
+    pvp_app.pvp.draw(400)  # 切换闪烁状态
+    # 不抛异常即通过

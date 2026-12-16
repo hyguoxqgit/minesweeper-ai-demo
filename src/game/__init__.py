@@ -2,7 +2,10 @@
 
 from .board import Board, Cell, CellState
 from .game import Game, GameState, RevealResult
+from .netplay import NetplayGuest, NetplayHost, NetplayMessage
+from .pvp import PvpMatch, PvpResult, PvpWinner
 from .scores import ScoreStore
+from .shared import SharedBoard, SharedMode, SharedResult, SharedWinner
 
 __all__ = [
     "Board",
@@ -11,5 +14,15 @@ __all__ = [
     "Game",
     "GameState",
     "RevealResult",
+    "NetplayGuest",
+    "NetplayHost",
+    "NetplayMessage",
+    "PvpMatch",
+    "PvpResult",
+    "PvpWinner",
     "ScoreStore",
+    "SharedBoard",
+    "SharedMode",
+    "SharedResult",
+    "SharedWinner",
 ]
